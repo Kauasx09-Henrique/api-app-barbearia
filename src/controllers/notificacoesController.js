@@ -62,3 +62,46 @@ export async function removerNotificacao(req, res) {
     return res.status(500).json({ erro: 'Erro ao remover notificação.' });
   }
 }
+
+export async function registrarDispositivoPush(req, res) {
+  const { token, plataforma } = req.body;
+
+  if (!token || !['ios', 'android', 'web'].includes(plataforma)) {
+    return res.status(400).json({ erro: 'Informe token válido e plataforma (ios, android ou web).' });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO dispositivos_push (usuario_id, token, plataforma)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (token)
+       DO UPDATE SET usuario_id = EXCLUDED.usuario_id,
+                     plataforma = EXCLUDED.plataforma,
+                     atualizado_em = NOW()
+       RETURNING *`,
+      [req.usuario.id, token.trim(), plataforma]
+    );
+
+    return res.status(201).json(rows[0]);
+  } catch {
+    return res.status(500).json({ erro: 'Erro ao registrar dispositivo para notificações.' });
+  }
+}
+
+export async function removerDispositivoPush(req, res) {
+  const { token } = req.body;
+
+  if (!token) {
+    return res.status(400).json({ erro: 'Informe o token do dispositivo.' });
+  }
+
+  try {
+    await pool.query(
+      `DELETE FROM dispositivos_push WHERE token = $1 AND usuario_id = $2`,
+      [token.trim(), req.usuario.id]
+    );
+    return res.status(204).send();
+  } catch {
+    return res.status(500).json({ erro: 'Erro ao remover dispositivo.' });
+  }
+}

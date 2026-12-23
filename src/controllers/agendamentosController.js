@@ -1,4 +1,5 @@
 import { pool } from '../config/database.js';
+import { enviarPushParaUsuario } from '../utils/pushNotification.js';
 
 export async function consultarDisponibilidade(req, res) {
   const { barbeiro_id, data } = req.query;
@@ -58,6 +59,11 @@ export async function criarAgendamento(req, res) {
     return res.status(400).json({ erro: 'Informe barbeiro_id, inicio e ao menos um serviço.' });
   }
 
+  const dataInicio = new Date(inicio);
+  if (Number.isNaN(dataInicio.getTime())) {
+    return res.status(400).json({ erro: 'Data de início inválida.' });
+  }
+
   const client = await pool.connect();
 
   try {
@@ -76,7 +82,6 @@ export async function criarAgendamento(req, res) {
     }
 
     const duracaoTotal = servicosRes.rows.reduce((acc, s) => acc + s.duracao_minutos, 0);
-    const dataInicio = new Date(inicio);
     const dataFim = new Date(dataInicio.getTime() + duracaoTotal * 60 * 1000);
 
     const bloqueioRes = await client.query(
@@ -111,24 +116,34 @@ export async function criarAgendamento(req, res) {
       itensInseridos.push(itemRes.rows[0]);
     }
 
-    const barbeiroUserRes = await client.query(
-      `SELECT usuario_id FROM barbeiros WHERE id = $1`,
-      [barbeiro_id]
-    );
+    const [barbeiroUserRes, clienteUserRes] = await Promise.all([
+      client.query(`SELECT usuario_id FROM barbeiros WHERE id = $1`, [barbeiro_id]),
+      client.query(`SELECT nome FROM usuarios WHERE id = $1`, [clienteFinal])
+    ]);
 
-    if (barbeiroUserRes.rows.length > 0) {
+    const nomeCliente = clienteUserRes.rows[0]?.nome || 'Um cliente';
+    const dataFormatada = dataInicio.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const nomesServicos = servicosRes.rows.map((s) => s.nome).join(', ');
+    const mensagemNotificacao = `${nomeCliente} agendou ${nomesServicos} para ${dataFormatada}.`;
+    const barbeiroUsuarioId = barbeiroUserRes.rows[0]?.usuario_id;
+
+    if (barbeiroUsuarioId) {
       await client.query(
         `INSERT INTO notificacoes (usuario_id, titulo, mensagem, tipo)
-         VALUES ($1, $2, $3, 'AGENDAMENTO')`,
-        [
-          barbeiroUserRes.rows[0].usuario_id,
-          'Novo agendamento',
-          `Você recebeu um novo agendamento para ${dataInicio.toLocaleString('pt-BR')}.`
-        ]
+         VALUES ($1, $2, $3, 'NOVO_AGENDAMENTO')`,
+        [barbeiroUsuarioId, 'Novo agendamento', mensagemNotificacao]
       );
     }
 
     await client.query('COMMIT');
+
+    if (barbeiroUsuarioId) {
+      enviarPushParaUsuario(barbeiroUsuarioId, 'Novo agendamento', mensagemNotificacao, {
+        tipo: 'NOVO_AGENDAMENTO',
+        agendamento_id: agendamento.id
+      });
+    }
+
     return res.status(201).json({ ...agendamento, servicos: itensInseridos });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -252,8 +267,9 @@ export async function atualizarStatusAgendamento(req, res) {
 
   try {
     const busca = await pool.query(
-      `SELECT a.id, a.cliente_id, b.usuario_id AS barbeiro_usuario_id
+      `SELECT a.id, a.cliente_id, a.inicio, c.nome AS cliente_nome, b.usuario_id AS barbeiro_usuario_id
        FROM agendamentos a
+       INNER JOIN usuarios c ON c.id = a.cliente_id
        INNER JOIN barbeiros b ON b.id = a.barbeiro_id
        WHERE a.id = $1`,
       [req.params.id]
@@ -271,6 +287,10 @@ export async function atualizarStatusAgendamento(req, res) {
       }
     }
 
+    if (req.usuario.perfil === 'BARBEIRO' && ag.barbeiro_usuario_id !== req.usuario.id) {
+      return res.status(403).json({ erro: 'Você só pode atualizar seus próprios agendamentos.' });
+    }
+
     const { rows } = await pool.query(
       `UPDATE agendamentos
        SET status = $1,
@@ -280,11 +300,34 @@ export async function atualizarStatusAgendamento(req, res) {
       [status, observacoes ?? null, req.params.id]
     );
 
-    await pool.query(
-      `INSERT INTO notificacoes (usuario_id, titulo, mensagem, tipo)
-       VALUES ($1, $2, $3, 'STATUS_AGENDAMENTO')`,
-      [ag.cliente_id, 'Status do agendamento atualizado', `Seu agendamento agora está: ${status}.`]
-    );
+    const dataFormatada = new Date(ag.inicio).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+
+    if (status === 'CANCELADO' && req.usuario.id !== ag.barbeiro_usuario_id) {
+      const msgBarbeiro = `${ag.cliente_nome} cancelou o agendamento de ${dataFormatada}.`;
+      await pool.query(
+        `INSERT INTO notificacoes (usuario_id, titulo, mensagem, tipo)
+         VALUES ($1, $2, $3, 'AGENDAMENTO_CANCELADO')`,
+        [ag.barbeiro_usuario_id, 'Agendamento cancelado', msgBarbeiro]
+      );
+      enviarPushParaUsuario(ag.barbeiro_usuario_id, 'Agendamento cancelado', msgBarbeiro, {
+        tipo: 'AGENDAMENTO_CANCELADO',
+        agendamento_id: ag.id
+      });
+    }
+
+    if (req.usuario.id !== ag.cliente_id) {
+      const msgCliente = `Seu agendamento de ${dataFormatada} agora está: ${status}.`;
+      await pool.query(
+        `INSERT INTO notificacoes (usuario_id, titulo, mensagem, tipo)
+         VALUES ($1, $2, $3, 'STATUS_AGENDAMENTO')`,
+        [ag.cliente_id, 'Status do agendamento atualizado', msgCliente]
+      );
+      enviarPushParaUsuario(ag.cliente_id, 'Status do agendamento atualizado', msgCliente, {
+        tipo: 'STATUS_AGENDAMENTO',
+        agendamento_id: ag.id,
+        status
+      });
+    }
 
     return res.json(rows[0]);
   } catch (err) {

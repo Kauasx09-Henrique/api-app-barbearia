@@ -1,0 +1,76 @@
+import { Router } from 'express';
+import { autenticar, autorizar } from '../middlewares/auth.js';
+import { verificarBloqueioLogin } from '../middlewares/loginThrottle.js';
+import * as auth from '../controllers/authController.js';
+import * as usuarios from '../controllers/usuariosController.js';
+import * as barbeiros from '../controllers/barbeirosController.js';
+import * as servicos from '../controllers/servicosController.js';
+import * as horarios from '../controllers/horariosController.js';
+import * as agendamentos from '../controllers/agendamentosController.js';
+import * as pagamentos from '../controllers/pagamentosController.js';
+import * as avaliacoes from '../controllers/avaliacoesController.js';
+import * as notificacoes from '../controllers/notificacoesController.js';
+
+const router = Router();
+
+router.post('/auth/registrar', auth.registrar);
+router.post('/auth/login', verificarBloqueioLogin, auth.login);
+router.post('/auth/esqueci-senha', auth.esqueciSenha);
+router.post('/auth/redefinir-senha', auth.redefinirSenha);
+router.get('/auth/me', autenticar, auth.me);
+router.put('/auth/alterar-senha', autenticar, auth.alterarSenha);
+router.delete('/auth/conta', autenticar, auth.excluirConta);
+
+router.get('/usuarios', autenticar, autorizar('ADMINISTRADOR'), usuarios.listarUsuarios);
+router.post('/usuarios', autenticar, autorizar('ADMINISTRADOR'), usuarios.criarUsuarioInterno);
+router.get('/usuarios/:id', autenticar, usuarios.buscarUsuarioPorId);
+router.put('/usuarios/:id', autenticar, usuarios.atualizarUsuario);
+router.patch('/usuarios/:id/status', autenticar, autorizar('ADMINISTRADOR'), usuarios.alterarStatusUsuario);
+
+router.get('/barbeiros', barbeiros.listarBarbeiros);
+router.get('/barbeiros/:id', barbeiros.buscarBarbeiroPorId);
+router.post('/barbeiros', autenticar, autorizar('ADMINISTRADOR'), barbeiros.criarBarbeiro);
+router.put('/barbeiros/:id', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), barbeiros.atualizarBarbeiro);
+router.delete('/barbeiros/:id', autenticar, autorizar('ADMINISTRADOR'), barbeiros.removerBarbeiro);
+
+router.get('/servicos', servicos.listarServicos);
+router.get('/servicos/:id', servicos.buscarServicoPorId);
+router.post('/servicos', autenticar, autorizar('ADMINISTRADOR'), servicos.criarServico);
+router.put('/servicos/:id', autenticar, autorizar('ADMINISTRADOR'), servicos.atualizarServico);
+router.delete('/servicos/:id', autenticar, autorizar('ADMINISTRADOR'), servicos.removerServico);
+
+router.get('/horarios-funcionamento', horarios.listarFuncionamento);
+router.post('/horarios-funcionamento', autenticar, autorizar('ADMINISTRADOR'), horarios.criarFuncionamento);
+router.put('/horarios-funcionamento/:id', autenticar, autorizar('ADMINISTRADOR'), horarios.atualizarFuncionamento);
+router.delete('/horarios-funcionamento/:id', autenticar, autorizar('ADMINISTRADOR'), horarios.removerFuncionamento);
+
+router.get('/horarios-barbeiros/:barbeiroId', horarios.listarHorariosBarbeiro);
+router.post('/horarios-barbeiros', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), horarios.criarHorarioBarbeiro);
+router.put('/horarios-barbeiros/:id', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), horarios.atualizarHorarioBarbeiro);
+router.delete('/horarios-barbeiros/:id', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), horarios.removerHorarioBarbeiro);
+
+router.get('/bloqueios', autenticar, horarios.listarBloqueios);
+router.post('/bloqueios', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), horarios.criarBloqueio);
+router.delete('/bloqueios/:id', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), horarios.removerBloqueio);
+
+router.get('/agendamentos/disponibilidade', agendamentos.consultarDisponibilidade);
+router.post('/agendamentos', autenticar, agendamentos.criarAgendamento);
+router.get('/agendamentos', autenticar, agendamentos.listarAgendamentos);
+router.get('/agendamentos/:id', autenticar, agendamentos.buscarAgendamentoPorId);
+router.patch('/agendamentos/:id/status', autenticar, agendamentos.atualizarStatusAgendamento);
+
+router.get('/pagamentos', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), pagamentos.listarPagamentos);
+router.post('/pagamentos', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), pagamentos.criarPagamento);
+router.patch('/pagamentos/:id/status', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), pagamentos.atualizarStatusPagamento);
+
+router.post('/avaliacoes', autenticar, autorizar('CLIENTE'), avaliacoes.criarAvaliacao);
+router.get('/barbeiros/:barbeiroId/avaliacoes', avaliacoes.listarAvaliacoesBarbeiro);
+
+router.get('/notificacoes', autenticar, notificacoes.listarNotificacoes);
+router.post('/notificacoes/dispositivo', autenticar, notificacoes.registrarDispositivoPush);
+router.delete('/notificacoes/dispositivo', autenticar, notificacoes.removerDispositivoPush);
+router.patch('/notificacoes/ler-todas', autenticar, notificacoes.marcarTodasLidas);
+router.patch('/notificacoes/:id/ler', autenticar, notificacoes.marcarNotificacaoLida);
+router.delete('/notificacoes/:id', autenticar, notificacoes.removerNotificacao);
+
+export default router;

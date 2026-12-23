@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { pool } from '../config/database.js';
 import { enviarEmailRecuperacao } from '../utils/mailer.js';
+import { enviarPushParaUsuario } from '../utils/pushNotification.js';
 import { registrarFalhaLogin, limparTentativasLogin } from '../middlewares/loginThrottle.js';
 
 const SALT_ROUNDS = 12;
@@ -237,5 +238,138 @@ export async function alterarSenha(req, res) {
     return res.json({ mensagem: 'Senha atualizada com sucesso.' });
   } catch {
     return res.status(500).json({ erro: 'Erro ao alterar senha.' });
+  }
+}
+
+export async function excluirConta(req, res) {
+  const { senha } = req.body;
+
+  if (!senha) {
+    return res.status(400).json({ erro: 'Informe sua senha atual para confirmar a exclusão da conta.' });
+  }
+
+  const client = await pool.connect();
+  const pushesPendentes = [];
+
+  try {
+    await client.query('BEGIN');
+
+    const userRes = await client.query(
+      `SELECT u.id, u.nome, u.senha_hash, p.nome AS perfil
+       FROM usuarios u
+       INNER JOIN perfis p ON p.id = u.perfil_id
+       WHERE u.id = $1 AND u.ativo = TRUE
+       FOR UPDATE`,
+      [req.usuario.id]
+    );
+
+    if (userRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ erro: 'Usuário não encontrado.' });
+    }
+
+    const usuario = userRes.rows[0];
+    const senhaValida = await bcrypt.compare(senha, usuario.senha_hash);
+
+    if (!senhaValida) {
+      await client.query('ROLLBACK');
+      return res.status(401).json({ erro: 'Senha incorreta.' });
+    }
+
+    if (usuario.perfil === 'BARBEIRO') {
+      const agendaBarbeiro = await client.query(
+        `SELECT a.id
+         FROM agendamentos a
+         INNER JOIN barbeiros b ON b.id = a.barbeiro_id
+         WHERE b.usuario_id = $1
+           AND a.status IN ('PENDENTE', 'CONFIRMADO', 'EM_ANDAMENTO')
+           AND a.inicio > NOW()
+         LIMIT 1`,
+        [usuario.id]
+      );
+
+      if (agendaBarbeiro.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          erro: 'Cancele ou transfira seus agendamentos futuros antes de excluir a conta.'
+        });
+      }
+    }
+
+    const futurosCliente = await client.query(
+      `UPDATE agendamentos a
+       SET status = 'CANCELADO',
+           observacoes = COALESCE(observacoes || ' | ', '') || 'Cancelado por exclusão de conta do cliente'
+       FROM barbeiros b
+       WHERE a.barbeiro_id = b.id
+         AND a.cliente_id = $1
+         AND a.status IN ('PENDENTE', 'CONFIRMADO')
+         AND a.inicio > NOW()
+       RETURNING a.id, a.inicio, b.usuario_id AS barbeiro_usuario_id`,
+      [usuario.id]
+    );
+
+    for (const ag of futurosCliente.rows) {
+      const dataFormatada = new Date(ag.inicio).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+      const msg = `${usuario.nome} cancelou o agendamento de ${dataFormatada} ao excluir a conta.`;
+
+      await client.query(
+        `INSERT INTO notificacoes (usuario_id, titulo, mensagem, tipo)
+         VALUES ($1, $2, $3, 'AGENDAMENTO_CANCELADO')`,
+        [ag.barbeiro_usuario_id, 'Agendamento cancelado', msg]
+      );
+
+      pushesPendentes.push({
+        usuarioId: ag.barbeiro_usuario_id,
+        titulo: 'Agendamento cancelado',
+        mensagem: msg,
+        dados: { tipo: 'AGENDAMENTO_CANCELADO', agendamento_id: ag.id }
+      });
+    }
+
+    await client.query(`DELETE FROM dispositivos_push WHERE usuario_id = $1`, [usuario.id]);
+    await client.query(`DELETE FROM tokens_recuperacao_senha WHERE usuario_id = $1`, [usuario.id]);
+    await client.query(`DELETE FROM notificacoes WHERE usuario_id = $1`, [usuario.id]);
+
+    const vinculos = await client.query(
+      `SELECT
+         EXISTS(SELECT 1 FROM agendamentos WHERE cliente_id = $1) AS tem_agendamentos,
+         EXISTS(SELECT 1 FROM barbeiros WHERE usuario_id = $1) AS eh_barbeiro`,
+      [usuario.id]
+    );
+
+    const { tem_agendamentos, eh_barbeiro } = vinculos.rows[0];
+
+    if (!tem_agendamentos && !eh_barbeiro) {
+      await client.query(`DELETE FROM usuarios WHERE id = $1`, [usuario.id]);
+    } else {
+      const hashInutilizavel = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), SALT_ROUNDS);
+      const emailAnonimo = `excluido_${usuario.id}@anon.local`;
+
+      await client.query(
+        `UPDATE usuarios
+         SET nome = 'Usuário excluído',
+             email = $1,
+             telefone = NULL,
+             senha_hash = $2,
+             ativo = FALSE,
+             excluido_em = NOW()
+         WHERE id = $3`,
+        [emailAnonimo, hashInutilizavel, usuario.id]
+      );
+    }
+
+    await client.query('COMMIT');
+
+    for (const push of pushesPendentes) {
+      enviarPushParaUsuario(push.usuarioId, push.titulo, push.mensagem, push.dados);
+    }
+
+    return res.json({ mensagem: 'Conta excluída com sucesso.' });
+  } catch {
+    await client.query('ROLLBACK');
+    return res.status(500).json({ erro: 'Erro ao excluir conta.' });
+  } finally {
+    client.release();
   }
 }
