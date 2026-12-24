@@ -32,7 +32,7 @@ export async function criarPagamento(req, res) {
   }
 
   try {
-    const statusFinal = status || 'PENDENTE';
+    const statusFinal = status ? status.toUpperCase() : 'PENDENTE';
     const pagoEm = statusFinal === 'PAGO' ? new Date().toISOString() : null;
 
     const { rows } = await pool.query(
@@ -50,21 +50,22 @@ export async function criarPagamento(req, res) {
 
 export async function atualizarStatusPagamento(req, res) {
   const { status } = req.body;
+  const statusNormalizado = typeof status === 'string' ? status.toUpperCase() : '';
 
-  if (!['PENDENTE', 'PAGO', 'ESTORNADO'].includes(status)) {
+  if (!['PENDENTE', 'PAGO', 'ESTORNADO'].includes(statusNormalizado)) {
     return res.status(400).json({ erro: 'Status de pagamento inválido.' });
   }
 
   try {
-    const pagoEm = status === 'PAGO' ? new Date().toISOString() : null;
+    const pagoEm = statusNormalizado === 'PAGO' ? new Date().toISOString() : null;
 
     const { rows } = await pool.query(
       `UPDATE pagamentos
        SET status = $1,
-           pago_em = CASE WHEN $1 = 'PAGO' THEN COALESCE(pago_em, $2::timestamptz) ELSE pago_em END
+           pago_em = COALESCE(pago_em, $2::timestamptz)
        WHERE id = $3
        RETURNING *`,
-      [status, pagoEm, req.params.id]
+      [statusNormalizado, pagoEm, req.params.id]
     );
 
     if (rows.length === 0) {

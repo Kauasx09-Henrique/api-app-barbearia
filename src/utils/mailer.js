@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import { templateRecuperacaoSenha } from './emailTemplates.js';
 
 const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
@@ -12,18 +13,13 @@ const transporter = nodemailer.createTransport({
 
 export async function enviarEmailRecuperacao(destinatario, nome, token) {
   const link = `${process.env.APP_URL}/redefinir-senha?token=${token}`;
+  const email = templateRecuperacaoSenha({ nome, link, token });
 
   await transporter.sendMail({
     from: process.env.SMTP_FROM,
     to: destinatario,
-    subject: 'Sales Barbearia - Recuperação de Senha',
-    html: `
-      <h2>Olá, ${nome}</h2>
-      <p>Recebemos uma solicitação para redefinir sua senha.</p>
-      <p>Use o link abaixo em até 15 minutos:</p>
-      <p><a href="${link}">${link}</a></p>
-      <p>Token manual: <strong>${token}</strong></p>
-      <p>Se você não solicitou esta alteração, ignore este e-mail.</p>
-    `
+    subject: email.subject,
+    html: email.html,
+    text: email.text
   });
 }

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { autenticar, autorizar } from '../middlewares/auth.js';
 import { verificarBloqueioLogin } from '../middlewares/loginThrottle.js';
+import { criarUpload } from '../middlewares/upload.js';
 import * as auth from '../controllers/authController.js';
 import * as usuarios from '../controllers/usuariosController.js';
 import * as barbeiros from '../controllers/barbeirosController.js';
@@ -13,7 +14,11 @@ import * as notificacoes from '../controllers/notificacoesController.js';
 
 const router = Router();
 
-router.post('/auth/registrar', auth.registrar);
+const uploadUsuario = criarUpload('usuarios');
+const uploadBarbeiro = criarUpload('barbeiros');
+const uploadServico = criarUpload('servicos');
+
+router.post('/auth/registrar', uploadUsuario.single('foto'), auth.registrar);
 router.post('/auth/login', verificarBloqueioLogin, auth.login);
 router.post('/auth/esqueci-senha', auth.esqueciSenha);
 router.post('/auth/redefinir-senha', auth.redefinirSenha);
@@ -22,21 +27,24 @@ router.put('/auth/alterar-senha', autenticar, auth.alterarSenha);
 router.delete('/auth/conta', autenticar, auth.excluirConta);
 
 router.get('/usuarios', autenticar, autorizar('ADMINISTRADOR'), usuarios.listarUsuarios);
-router.post('/usuarios', autenticar, autorizar('ADMINISTRADOR'), usuarios.criarUsuarioInterno);
+router.post('/usuarios', autenticar, autorizar('ADMINISTRADOR'), uploadUsuario.single('foto'), usuarios.criarUsuarioInterno);
 router.get('/usuarios/:id', autenticar, usuarios.buscarUsuarioPorId);
-router.put('/usuarios/:id', autenticar, usuarios.atualizarUsuario);
+router.put('/usuarios/:id', autenticar, uploadUsuario.single('foto'), usuarios.atualizarUsuario);
+router.patch('/usuarios/:id/foto', autenticar, uploadUsuario.single('foto'), usuarios.atualizarFotoUsuario);
 router.patch('/usuarios/:id/status', autenticar, autorizar('ADMINISTRADOR'), usuarios.alterarStatusUsuario);
 
 router.get('/barbeiros', barbeiros.listarBarbeiros);
 router.get('/barbeiros/:id', barbeiros.buscarBarbeiroPorId);
-router.post('/barbeiros', autenticar, autorizar('ADMINISTRADOR'), barbeiros.criarBarbeiro);
-router.put('/barbeiros/:id', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), barbeiros.atualizarBarbeiro);
+router.post('/barbeiros', autenticar, autorizar('ADMINISTRADOR'), uploadBarbeiro.single('foto'), barbeiros.criarBarbeiro);
+router.put('/barbeiros/:id', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), uploadBarbeiro.single('foto'), barbeiros.atualizarBarbeiro);
+router.patch('/barbeiros/:id/foto', autenticar, autorizar('ADMINISTRADOR', 'BARBEIRO'), uploadBarbeiro.single('foto'), barbeiros.atualizarFotoBarbeiro);
 router.delete('/barbeiros/:id', autenticar, autorizar('ADMINISTRADOR'), barbeiros.removerBarbeiro);
 
 router.get('/servicos', servicos.listarServicos);
 router.get('/servicos/:id', servicos.buscarServicoPorId);
-router.post('/servicos', autenticar, autorizar('ADMINISTRADOR'), servicos.criarServico);
-router.put('/servicos/:id', autenticar, autorizar('ADMINISTRADOR'), servicos.atualizarServico);
+router.post('/servicos', autenticar, autorizar('ADMINISTRADOR'), uploadServico.single('foto'), servicos.criarServico);
+router.put('/servicos/:id', autenticar, autorizar('ADMINISTRADOR'), uploadServico.single('foto'), servicos.atualizarServico);
+router.patch('/servicos/:id/foto', autenticar, autorizar('ADMINISTRADOR'), uploadServico.single('foto'), servicos.atualizarFotoServico);
 router.delete('/servicos/:id', autenticar, autorizar('ADMINISTRADOR'), servicos.removerServico);
 
 router.get('/horarios-funcionamento', horarios.listarFuncionamento);
