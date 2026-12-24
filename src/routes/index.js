@@ -11,6 +11,7 @@ import * as agendamentos from '../controllers/agendamentosController.js';
 import * as pagamentos from '../controllers/pagamentosController.js';
 import * as avaliacoes from '../controllers/avaliacoesController.js';
 import * as notificacoes from '../controllers/notificacoesController.js';
+import * as logs from '../controllers/logsController.js';
 
 const router = Router();
 
@@ -79,5 +80,8 @@ router.delete('/notificacoes/dispositivo', autenticar, notificacoes.removerDispo
 router.patch('/notificacoes/ler-todas', autenticar, notificacoes.marcarTodasLidas);
 router.patch('/notificacoes/:id/ler', autenticar, notificacoes.marcarNotificacaoLida);
 router.delete('/notificacoes/:id', autenticar, notificacoes.removerNotificacao);
+
+router.get('/logs', autenticar, autorizar('ADMINISTRADOR'), logs.listarLogs);
+router.delete('/logs/antigos', autenticar, autorizar('ADMINISTRADOR'), logs.limparLogsAntigos);
 
 export default router;

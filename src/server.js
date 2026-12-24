@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import multer from 'multer';
 import routes from './routes/index.js';
 import { pool } from './config/database.js';
+import { registrarLogs } from './middlewares/auditLogger.js';
 
 dotenv.config();
 
@@ -15,6 +16,7 @@ app.set('trust proxy', 1);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
+app.use(registrarLogs);
 
 const limiterGeral = rateLimit({
   windowMs: 15 * 60 * 1000,
