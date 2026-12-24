@@ -5,6 +5,7 @@ import { pool } from '../config/database.js';
 import { enviarEmailRecuperacao } from '../utils/mailer.js';
 import { enviarPushParaUsuario } from '../utils/pushNotification.js';
 import { registrarFalhaLogin, limparTentativasLogin } from '../middlewares/loginThrottle.js';
+import { gerarUrlFoto } from '../middlewares/upload.js';
 
 const SALT_ROUNDS = 12;
 
@@ -38,15 +39,28 @@ export async function registrar(req, res) {
     }
 
     const senhaHash = await bcrypt.hash(senha, SALT_ROUNDS);
+    const fotoDados = req.file ? req.file.buffer : null;
+    const fotoMime = req.file ? req.file.mimetype : null;
 
     const { rows } = await pool.query(
-      `INSERT INTO usuarios (perfil_id, nome, email, senha_hash, telefone)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, perfil_id, nome, email, telefone, ativo, criado_em`,
-      [perfilRes.rows[0].id, nome.trim(), emailNormalizado, senhaHash, telefone || null]
+      `INSERT INTO usuarios (perfil_id, nome, email, senha_hash, telefone, foto_dados, foto_mime)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id, perfil_id, nome, email, telefone, ativo, criado_em, atualizado_em, (foto_dados IS NOT NULL) AS tem_foto`,
+      [perfilRes.rows[0].id, nome.trim(), emailNormalizado, senhaHash, telefone || null, fotoDados, fotoMime]
     );
 
-    const usuario = { ...rows[0], perfil: perfilRes.rows[0].nome };
+    const { tem_foto, ...dadosUsuario } = rows[0];
+    const usuario = {
+      ...dadosUsuario,
+      perfil: perfilRes.rows[0].nome,
+      foto_url: gerarUrlFoto(
+        req,
+        'usuarios',
+        dadosUsuario.id,
+        tem_foto,
+        dadosUsuario.atualizado_em || dadosUsuario.criado_em
+      )
+    };
     const token = gerarJwt(usuario);
 
     return res.status(201).json({ usuario, token });
@@ -69,7 +83,8 @@ export async function login(req, res) {
     const emailNormalizado = email.trim().toLowerCase();
 
     const { rows } = await pool.query(
-      `SELECT u.id, u.perfil_id, p.nome AS perfil, u.nome, u.email, u.senha_hash, u.telefone, u.ativo
+      `SELECT u.id, u.perfil_id, p.nome AS perfil, u.nome, u.email, u.senha_hash, u.telefone, u.ativo,
+              u.criado_em, u.atualizado_em, (u.foto_dados IS NOT NULL) AS tem_foto
        FROM usuarios u
        INNER JOIN perfis p ON p.id = u.perfil_id
        WHERE u.email = $1`,
@@ -102,9 +117,21 @@ export async function login(req, res) {
     limparTentativasLogin(req.loginChave);
 
     const token = gerarJwt(usuario);
-    const { senha_hash, ...dadosUsuario } = usuario;
+    const { senha_hash, tem_foto, ...dadosUsuario } = usuario;
 
-    return res.json({ usuario: dadosUsuario, token });
+    return res.json({
+      usuario: {
+        ...dadosUsuario,
+        foto_url: gerarUrlFoto(
+          req,
+          'usuarios',
+          dadosUsuario.id,
+          tem_foto,
+          dadosUsuario.atualizado_em || dadosUsuario.criado_em
+        )
+      },
+      token
+    });
   } catch {
     return res.status(500).json({ erro: 'Erro ao autenticar usuário.' });
   }
@@ -113,13 +140,18 @@ export async function login(req, res) {
 export async function me(req, res) {
   try {
     const { rows } = await pool.query(
-      `SELECT u.id, u.nome, u.email, u.telefone, u.ativo, u.criado_em, p.nome AS perfil
+      `SELECT u.id, u.nome, u.email, u.telefone, u.ativo, u.criado_em, u.atualizado_em, p.nome AS perfil,
+              (u.foto_dados IS NOT NULL) AS tem_foto
        FROM usuarios u
        INNER JOIN perfis p ON p.id = u.perfil_id
        WHERE u.id = $1`,
       [req.usuario.id]
     );
-    return res.json(rows[0]);
+    const { tem_foto, ...dados } = rows[0];
+    return res.json({
+      ...dados,
+      foto_url: gerarUrlFoto(req, 'usuarios', dados.id, tem_foto, dados.atualizado_em || dados.criado_em)
+    });
   } catch {
     return res.status(500).json({ erro: 'Erro ao carregar perfil.' });
   }
@@ -195,7 +227,7 @@ export async function redefinirSenha(req, res) {
     const senhaHash = await bcrypt.hash(nova_senha, SALT_ROUNDS);
 
     await client.query(
-      `UPDATE usuarios SET senha_hash = $1 WHERE id = $2`,
+      `UPDATE usuarios SET senha_hash = $1, atualizado_em = NOW() WHERE id = $2`,
       [senhaHash, rows[0].usuario_id]
     );
 
@@ -233,7 +265,10 @@ export async function alterarSenha(req, res) {
     }
 
     const novaHash = await bcrypt.hash(nova_senha, SALT_ROUNDS);
-    await pool.query(`UPDATE usuarios SET senha_hash = $1 WHERE id = $2`, [novaHash, req.usuario.id]);
+    await pool.query(
+      `UPDATE usuarios SET senha_hash = $1, atualizado_em = NOW() WHERE id = $2`,
+      [novaHash, req.usuario.id]
+    );
 
     return res.json({ mensagem: 'Senha atualizada com sucesso.' });
   } catch {
@@ -351,9 +386,12 @@ export async function excluirConta(req, res) {
          SET nome = 'Usuário excluído',
              email = $1,
              telefone = NULL,
+             foto_dados = NULL,
+             foto_mime = NULL,
              senha_hash = $2,
              ativo = FALSE,
-             excluido_em = NOW()
+             excluido_em = NOW(),
+             atualizado_em = NOW()
          WHERE id = $3`,
         [emailAnonimo, hashInutilizavel, usuario.id]
       );
