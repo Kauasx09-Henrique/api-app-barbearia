@@ -7,6 +7,7 @@ const CAMPOS_SENSIVEIS = new Set([
   'senha_hash',
   'password',
   'token',
+  'id_token',
   'refresh_token',
   'authorization',
   'foto_dados'

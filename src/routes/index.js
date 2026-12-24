@@ -22,6 +22,10 @@ router.post('/auth/redefinir-senha', auth.redefinirSenha);
 router.get('/auth/me', autenticar, auth.me);
 router.put('/auth/alterar-senha', autenticar, auth.alterarSenha);
 router.delete('/auth/conta', autenticar, auth.excluirConta);
+router.post('/auth/registrar', uploadFoto.single('foto'), auth.registrar);
+router.post('/auth/login', verificarBloqueioLogin, auth.login);
+router.post('/auth/google', auth.loginGoogle);
+router.post('/auth/esqueci-senha', auth.esqueciSenha);
 
 router.get('/usuarios', autenticar, autorizar('ADMINISTRADOR'), usuarios.listarUsuarios);
 router.post('/usuarios', autenticar, autorizar('ADMINISTRADOR'), uploadFoto.single('foto'), usuarios.criarUsuarioInterno);
